@@ -51,7 +51,7 @@ python scripts\download_models.py      # Kokoro model + voices into .\models
 copy .env.example .env                 # then edit .env
 ```
 
-On first launch, a setup wizard connects free-tier providers to OmniRoute and saves the key to `.env`. Run it again any time with `python main.py --setup`. It needs your OmniRoute dashboard password, opens each provider's key page, and takes the key you paste. You sign up with each provider yourself. To skip the wizard, create a key in the OmniRoute dashboard and set `OMNIROUTE_API_KEY` in `.env`.
+On first launch, a setup wizard connects free-tier providers to OmniRoute and saves the key to `.env`. Run it again any time with `python main.py --setup`. It needs your OmniRoute dashboard password, opens each provider's key page, and takes the key you paste. You sign up with each provider yourself. To add many providers at once, copy `providers.keys.example` to `providers.keys`, fill in the keys you have, and run `python scripts/add_providers.py`. To skip the wizard, create a key in the OmniRoute dashboard and set `OMNIROUTE_API_KEY` in `.env`.
 
 ### Run
 

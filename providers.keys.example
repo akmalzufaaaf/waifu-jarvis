@@ -1,0 +1,13 @@
+# One provider per line:  provider_id=api_key   (lines starting with # are ignored)
+# Run: python scripts/add_providers.py
+groq=
+gemini=
+openrouter=
+nvidia=
+cohere=
+cerebras=
+huggingface=
+mistral=
+sambanova=
+zai=
+longcat=
