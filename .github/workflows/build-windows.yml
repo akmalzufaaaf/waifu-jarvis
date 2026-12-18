@@ -1,0 +1,40 @@
+name: Build Windows app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build
+        run: pyinstaller waifu-jarvis.spec --noconfirm
+
+      - name: Check the build output
+        shell: pwsh
+        run: |
+          if (-not (Test-Path dist/WaifuJarvis/WaifuJarvis.exe)) { throw "exe missing" }
+          Get-ChildItem dist/WaifuJarvis | Select-Object -First 15
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path dist/WaifuJarvis -DestinationPath WaifuJarvis-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WaifuJarvis-windows
+          path: WaifuJarvis-windows.zip

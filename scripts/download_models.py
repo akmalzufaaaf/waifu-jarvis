@@ -1,32 +1,26 @@
-"""Download the Kokoro ONNX model and voices into ./models."""
+"""Download the Kokoro ONNX model and voices into the data folder's models directory."""
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
-import httpx
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
-FILES = ["kokoro-v1.0.onnx", "voices-v1.0.bin"]
-DEST = Path(__file__).resolve().parent.parent / "models"
+from voiceagent.config import load_config  # noqa: E402
+from voiceagent.models import ensure_models  # noqa: E402
 
 
 def main() -> int:
-    DEST.mkdir(exist_ok=True)
-    for name in FILES:
-        target = DEST / name
-        if target.exists():
-            print(f"{name}: already present")
-            continue
-        print(f"{name}: downloading...")
-        tmp = target.with_suffix(target.suffix + ".part")
-        with httpx.stream("GET", f"{BASE}/{name}", follow_redirects=True, timeout=120) as r:
-            r.raise_for_status()
-            with open(tmp, "wb") as f:
-                for chunk in r.iter_bytes(1 << 20):
-                    f.write(chunk)
-        tmp.rename(target)
-        print(f"{name}: done")
+    last = {"name": ""}
+
+    def progress(name: str, done: int, total: int) -> None:
+        pct = f"{done * 100 // total}%" if total else f"{done >> 20} MB"
+        end = "\n" if total and done >= total else "\r"
+        print(f"{name}: {pct}   ", end=end, flush=True)
+        last["name"] = name
+
+    ensure_models(load_config(), progress)
+    print("Models ready.")
     return 0
 
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import datetime
-import json
 import platform
 import threading
 from typing import Callable
@@ -14,6 +13,8 @@ from .text_utils import SentenceSplitter
 from .tools import TOOL_SPECS, Tools
 
 ESCALATE_AFTER_TOOL_ROUNDS = 2
+
+Emit = Callable[[str, str], None]  # (kind, text). Kinds: assistant_delta, assistant_end, system, tool, error
 
 
 def _system_prompt(cfg: Config) -> str:
@@ -31,17 +32,25 @@ def _system_prompt(cfg: Config) -> str:
     )
 
 
+def _status_message(exc: APIStatusError) -> str:
+    body = str(getattr(exc, "body", "") or exc)
+    if any(s in body for s in ("no_executable_targets", "no executable targets", "No target in combo")):
+        return (
+            "No connected AI provider can handle this yet. "
+            "Open Settings, choose Connect a provider, and paste a key."
+        )
+    if exc.status_code in (401, 403):
+        return "The model router rejected the request. Check the API key in Settings."
+    if exc.status_code == 429:
+        return "The AI provider is rate limiting me. Try again in a moment."
+    return f"The model router returned an error, status {exc.status_code}."
+
+
 class Agent:
-    def __init__(
-        self,
-        cfg: Config,
-        say: Callable[[str], None],
-        confirm,
-        log: Callable[[str], None] = print,
-    ) -> None:
+    def __init__(self, cfg: Config, say: Callable[[str], None], confirm, emit: Emit) -> None:
         self.cfg = cfg
         self.say = say
-        self.log = log
+        self.emit = emit
         self.client = OpenAI(base_url=cfg.base_url, api_key=cfg.api_key, timeout=60)
         self.tools = Tools(cfg, confirm)
         self.history: list[dict] = []
@@ -62,15 +71,15 @@ class Agent:
         for _ in range(self.cfg.max_steps):
             if cancel.is_set():
                 return
-            self.log(f"[model] {model}")
+            self.emit("system", f"model: {model}")
             try:
                 text, tool_calls = self._stream_once(model, cancel)
             except APIConnectionError:
                 self._fail("I can't reach the model router. Is OmniRoute running?")
                 return
             except APIStatusError as exc:
-                self._fail(f"The model router returned an error, status {exc.status_code}.")
-                self.log(f"[error] {exc}")
+                self._fail(_status_message(exc))
+                self.emit("system", f"details: {exc}")
                 return
 
             message: dict = {"role": "assistant", "content": text or None}
@@ -82,9 +91,9 @@ class Agent:
 
             for call in tool_calls:
                 name, args = call["function"]["name"], call["function"]["arguments"]
-                self.log(f"[tool] {name} {args}")
+                self.emit("tool", f"{name} {args}")
                 result = self.tools.execute(name, args)
-                self.log(f"[result] {result[:300]}")
+                self.emit("system", f"result: {result[:300]}")
                 self.history.append(
                     {"role": "tool", "tool_call_id": call["id"], "content": result}
                 )
@@ -95,7 +104,7 @@ class Agent:
         self._fail("I ran out of steps before finishing that.")
 
     def _fail(self, message: str) -> None:
-        self.log(f"[assistant] {message}")
+        self.emit("error", message)
         self.say(message)
 
     def _stream_once(self, model: str, cancel: threading.Event) -> tuple[str, list[dict]]:
@@ -108,7 +117,7 @@ class Agent:
         splitter = SentenceSplitter()
         text = ""
         calls: dict[int, dict] = {}
-        printed = False
+        emitted = False
 
         for chunk in stream:
             if cancel.is_set():
@@ -119,10 +128,8 @@ class Agent:
             delta = chunk.choices[0].delta
             if delta.content:
                 text += delta.content
-                if not printed:
-                    print("assistant> ", end="", flush=True)
-                    printed = True
-                print(delta.content, end="", flush=True)
+                emitted = True
+                self.emit("assistant_delta", delta.content)
                 for sentence in splitter.feed(delta.content):
                     self.say(sentence)
             for tc in delta.tool_calls or []:
@@ -136,8 +143,8 @@ class Agent:
                 if tc.function and tc.function.arguments:
                     slot["function"]["arguments"] += tc.function.arguments
 
-        if printed:
-            print()
+        if emitted:
+            self.emit("assistant_end", "")
         if not cancel.is_set():
             for sentence in splitter.flush():
                 self.say(sentence)

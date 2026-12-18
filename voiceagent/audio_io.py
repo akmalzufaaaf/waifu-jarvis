@@ -117,6 +117,7 @@ class Listener:
         self.end_frames = max(1, end_silence_ms // FRAME_MS)
         self.barge_in = barge_in
         self.on_barge_in = on_barge_in
+        self.paused = False  # set True to ignore the microphone
         self._q: queue.Queue[bytes] = queue.Queue(maxsize=400)
 
     def _callback(self, indata, frames, time_info, status) -> None:
@@ -147,8 +148,8 @@ class Listener:
                 frame = self._q.get()
                 if len(frame) != FRAME_SAMPLES * 2:
                     continue
-                busy = self.speaker.is_busy
-                if busy and not self.barge_in:
+                busy = self.speaker.is_busy if self.speaker else False
+                if self.paused or (busy and not self.barge_in):
                     pre.clear()
                     buf, in_speech, run, silence, speech_frames = [], False, 0, 0, 0
                     continue

@@ -20,6 +20,8 @@ from ..config import Config
 
 class PiperTTS:
     def __init__(self, cfg: Config) -> None:
+        if getattr(sys, "frozen", False):
+            raise RuntimeError("The Piper backend isn't available in the packaged app. Use Kokoro, or run from source.")
         if not cfg.piper_model or not Path(cfg.piper_model).exists():
             raise FileNotFoundError("Set PIPER_MODEL in .env to a downloaded Piper .onnx voice file.")
         self.model = cfg.piper_model

@@ -1,115 +1,99 @@
-"""Voice agent entry point.
+"""Waifu Jarvis entry point.
 
-  python main.py            talk to it (microphone + speaker)
-  python main.py --text     type instead of speaking (replies are still spoken)
-  python main.py --text --mute   type in, text out only (good for testing OmniRoute)
+  python main.py                 full voice, in the console
+  python main.py --text          type in, spoken replies
+  python main.py --text --mute   type in, text out only (tests the brain without audio)
+  python main.py --ui            open the window (the packaged .exe does this by default)
+
+OmniRoute is started automatically if it isn't already running.
 """
 from __future__ import annotations
 
 import argparse
-import queue
-import threading
+import sys
+import time
 
-from voiceagent.agent import Agent
-from voiceagent.config import load_config
-from voiceagent.confirm import ConsoleConfirmer, VoiceConfirmer
-from voiceagent.text_utils import is_stop_command
+from voiceagent.config import FROZEN, load_config
+from voiceagent.controller import Controller, SetupError
 
 
-def start_worker(agent: Agent, cancel: threading.Event, say) -> queue.Queue:
-    turns: queue.Queue[str] = queue.Queue()
+class ConsoleEmitter:
+    def __init__(self, echo_user: bool) -> None:
+        self._open = False
+        self._echo_user = echo_user  # typed input is already visible; spoken input is not
 
-    def work() -> None:
-        while True:
-            text = turns.get()
-            cancel.clear()
-            try:
-                agent.run_turn(text, cancel)
-            except Exception as exc:
-                print(f"[error] {type(exc).__name__}: {exc}")
-                say("Sorry, something went wrong.")
+    def __call__(self, kind: str, text: str = "") -> None:
+        if kind == "assistant_delta":
+            if not self._open:
+                print("assistant> ", end="", flush=True)
+                self._open = True
+            print(text, end="", flush=True)
+            return
+        if self._open:
+            print()
+            self._open = False
+        if kind == "user":
+            if self._echo_user:
+                print(f"you> {text}")
+        elif kind == "status":
+            return
+        elif kind == "assistant_end":
+            return
+        elif kind == "error":
+            print(f"[error] {text}")
+        elif kind == "provider_needed":
+            print(
+                "[setup] No AI provider is connected yet. Run:\n"
+                "  omniroute setup --add-provider --provider groq --provider-name Groq --api-key YOUR_KEY --non-interactive\n"
+                "or use the window app (python main.py --ui) and choose Settings > Connect a provider."
+            )
+        else:
+            print(f"[{kind}] {text}")
 
-    threading.Thread(target=work, daemon=True).start()
-    return turns
 
-
-def run_text(args) -> None:
+def run_console(args: argparse.Namespace) -> int:
     cfg = load_config()
-    speaker = None
-    say = lambda _text: None  # noqa: E731
-    if not args.mute:
-        from voiceagent.audio_io import Speaker
-        from voiceagent.tts import create_tts
-
-        speaker = Speaker(create_tts(cfg))
-        say = speaker.say
-    agent = Agent(cfg, say, ConsoleConfirmer())
-    cancel = threading.Event()
-    print("Type a request. Ctrl+C to quit.")
+    voice = not args.text
+    ctl = Controller(cfg, ConsoleEmitter(echo_user=voice), voice=voice, speak=not args.mute)
     try:
+        ctl.start()
+    except SetupError as exc:
+        print(f"[setup] {exc}")
+        if exc.needs_node:
+            print("Install Node.js from https://nodejs.org (or run: winget install OpenJS.NodeJS.LTS), then run this again.")
+        return 1
+
+    try:
+        if voice:
+            print("Listening. Say 'stop' to cut me off. Ctrl+C to quit.")
+            while True:
+                time.sleep(1)
+        print("Type a request. Ctrl+C to quit.")
         while True:
             text = input("you> ").strip()
             if text:
-                agent.run_turn(text, cancel)
-                if speaker:
-                    speaker.wait_idle()
+                ctl.submit_text(text)
+                ctl.wait_idle()
     except (KeyboardInterrupt, EOFError):
         print()
+    finally:
+        ctl.shutdown()
+    return 0
 
 
-def run_voice() -> None:
-    from voiceagent.audio_io import Listener, Speaker
-    from voiceagent.stt import STT
-    from voiceagent.tts import create_tts
-
-    cfg = load_config()
-    print("Loading speech models...")
-    stt = STT(cfg)
-    speaker = Speaker(create_tts(cfg))
-    confirmer = VoiceConfirmer(speaker)
-    cancel = threading.Event()
-    agent = Agent(cfg, speaker.say, confirmer)
-    turns = start_worker(agent, cancel, speaker.say)
-
-    def on_barge_in() -> None:
-        cancel.set()
-        speaker.interrupt()
-
-    listener = Listener(
-        speaker,
-        vad_aggressiveness=cfg.vad_aggressiveness,
-        end_silence_ms=cfg.end_silence_ms,
-        barge_in=cfg.barge_in,
-        on_barge_in=on_barge_in,
-    )
-    speaker.say("I'm ready.")
-    print("Listening. Say 'stop' to cut me off. Ctrl+C to quit.")
-    try:
-        for audio in listener.utterances():
-            text = stt.transcribe(audio)
-            if not text:
-                continue
-            print(f"you> {text}")
-            if confirmer.offer(text):
-                continue
-            if is_stop_command(text):
-                on_barge_in()
-                continue
-            turns.put(text)
-    except KeyboardInterrupt:
-        print()
-
-
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--text", action="store_true", help="type instead of using the microphone")
     parser.add_argument("--mute", action="store_true", help="with --text, don't load or use TTS")
+    parser.add_argument("--ui", action="store_true", help="open the window")
     args = parser.parse_args()
-    if args.text:
-        run_text(args)
-    else:
-        run_voice()
+
+    if args.ui or (FROZEN and len(sys.argv) == 1):
+        from voiceagent.ui import run_ui
+
+        return run_ui()
+    return run_console(args)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
