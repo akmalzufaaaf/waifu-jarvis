@@ -1,6 +1,33 @@
-# Voice Agent
+<div align="center">
 
-Speak a request. The assistant does the work with tools (shell, files, web) and answers out loud.
+<img src="assets/icon.png" alt="waifu-jarvis" width="160" height="160" style="border-radius: 50%;">
+
+# waifu-jarvis
+
+**A local-first voice assistant that listens, works on your machine, and answers out loud.**
+
+![Python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows&logoColor=white)
+![Status](https://img.shields.io/badge/status-early%20development-orange)
+![Speech](https://img.shields.io/badge/speech-100%25%20local-success)
+
+[Features](#features) • [How it works](#how-it-works) • [Quick start](#quick-start) • [Configuration](#configuration) • [Safety](#safety-model) • [Roadmap](#roadmap)
+
+</div>
+
+---
+
+## Features
+
+- **Voice in, voice out.** Speak a request and hear the answer, sentence by sentence as it is generated.
+- **Local speech.** Speech-to-text (faster-whisper) and text-to-speech (Kokoro or Piper) run on your CPU. No audio leaves your machine.
+- **Does real work.** Tools for shell commands, files, web search, page fetching, and opening files or apps.
+- **Smart model routing.** Each request is sent to a fast, smart, or coding model through [OmniRoute](https://github.com/cheaper-inference/OmniRoute), with no extra LLM call for the routing decision.
+- **Gated tools.** Read-only commands run silently. Anything risky is read back to you and waits for a spoken "yes" or "no".
+- **Barge-in.** Say "stop" to cut the assistant off, or enable interruption by talking.
+- **Text mode.** Type instead of speaking, with or without spoken replies, for testing.
+
+## How it works
 
 ```
 mic -> VAD -> faster-whisper (local STT) -> agent loop -> OmniRoute /v1 -> LLM
@@ -8,15 +35,15 @@ mic -> VAD -> faster-whisper (local STT) -> agent loop -> OmniRoute /v1 -> LLM
 speaker <- Kokoro or Piper (local TTS) <- sentence stream
 ```
 
-Speech runs locally on the CPU. All reasoning goes through [OmniRoute](https://github.com/cheaper-inference/OmniRoute),
-so prompts and any file or web content the agent reads are sent to the providers OmniRoute routes to.
+All reasoning goes through OmniRoute, so prompts and any file or web content the agent reads are sent to the providers OmniRoute routes to. Speech processing stays local.
 
-## Setup (Windows, PowerShell)
+## Quick start
 
-Requires Python 3.11 or 3.12.
+**Requirements:** Windows, PowerShell, Python 3.11 or newer, a microphone and speakers, and a running [OmniRoute](https://github.com/cheaper-inference/OmniRoute) instance with at least one provider connected.
 
 ```powershell
-cd voice-agent
+git clone https://github.com/akmalzufaaaf/waifu-jarvis.git
+cd waifu-jarvis
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
@@ -24,23 +51,38 @@ python scripts\download_models.py      # Kokoro model + voices into .\models
 copy .env.example .env                 # then edit .env
 ```
 
-1. Install and start OmniRoute using its README, connect at least one provider, and create an API key in
-   Dashboard -> API Keys. Put the key in `.env` as `OMNIROUTE_API_KEY`.
-2. Test the brain with no audio:
-   ```powershell
-   python main.py --text --mute
-   ```
-3. Test typing in with spoken replies, then full voice:
-   ```powershell
-   python main.py --text
-   python main.py
-   ```
+Create an API key in the OmniRoute dashboard (API Keys) and set it as `OMNIROUTE_API_KEY` in `.env`.
+
+### Run
+
+```powershell
+python main.py --text --mute   # type in, text out. Tests the brain with no audio
+python main.py --text          # type in, spoken replies
+python main.py                 # full voice
+```
 
 The first run downloads the Whisper model (`base.en`, about 150 MB).
 
-## Routing
+## Configuration
 
-`voiceagent/router.py` picks an OmniRoute model ID per request:
+All settings live in `.env`. See [`.env.example`](.env.example) for the full list.
+
+| Variable | Default | Description |
+|---|---|---|
+| `OMNIROUTE_BASE_URL` | `http://localhost:20128/v1` | OpenAI-compatible OmniRoute endpoint |
+| `OMNIROUTE_API_KEY` | `changeme` | Key from the OmniRoute dashboard |
+| `MODEL_SIMPLE` / `MODEL_COMPLEX` / `MODEL_CODING` | `auto/fast` / `auto/smart` / `auto/coding` | Model IDs used by the router |
+| `WHISPER_MODEL` | `base.en` | `small.en` is more accurate but slower |
+| `TTS_BACKEND` | `kokoro` | `kokoro` or `piper` |
+| `KOKORO_VOICE` | `af_heart` | Voice name from the Kokoro voices file |
+| `BARGE_IN` | `0` | `1` lets you interrupt by speaking. Use headphones |
+| `VAD_AGGRESSIVENESS` | `2` | Voice activity detection strictness |
+| `END_SILENCE_MS` | `700` | Silence that ends an utterance |
+| `WORK_DIR` | `workspace` | Folder where the agent can create files freely |
+
+### Model routing
+
+`voiceagent/router.py` picks a model per request:
 
 | Request looks like | Model (default) |
 |---|---|
@@ -48,37 +90,64 @@ The first run downloads the Whisper model (`base.en`, about 150 MB).
 | analysis, planning, setup words, or over 40 words | `auto/smart` |
 | anything else | `auto/fast` |
 
-A turn that needs 2 or more tool rounds switches to the complex model. Change the IDs in `.env`.
-You can also set all three to `auto` and let OmniRoute decide.
+A turn that needs two or more tool rounds switches to the complex model. You can also set all three to `auto` and let OmniRoute decide.
+
+### Piper
+
+To use Piper instead of Kokoro, run `pip install piper-tts`, then set `TTS_BACKEND=piper` and `PIPER_MODEL=path\to\voice.onnx`. Piper starts a process per sentence, so it is slower to start.
 
 ## Safety model
 
 The agent has real access to your machine, so tools are gated:
 
-- Shell: only an allowlist of read-only commands runs silently. Anything with `; & | > < $ ( )` or a command outside the list asks you first. A few catastrophic commands (disk format and similar) are refused outright.
-- Files: new files inside `WORK_DIR` are free. Overwriting, or writing outside `WORK_DIR`, asks. Reading paths that look sensitive (`.ssh`, `.env`, browser data) asks.
-- Web: `fetch_url` refuses localhost and private network addresses. Web and file content is labelled untrusted for the model.
-- Confirmations are generated from the actual command, then spoken. Answer "yes" or "no". No answer in 30 s counts as no.
+| Tool | Runs silently | Asks first | Refused |
+|---|---|---|---|
+| Shell | Allowlisted read-only commands | Anything with `; & \| > < $ ( )` or outside the allowlist | Disk format and similar destructive commands |
+| Files | Creating new files inside `WORK_DIR` | Overwriting, writing outside `WORK_DIR`, reading sensitive paths (`.ssh`, `.env`, browser data) | |
+| Web | Search and fetch | | Localhost and private network addresses |
 
-This reduces risk but doesn't remove it. Prompt injection from web pages is a real threat. Use a limited Windows account or a VM if you want stronger isolation.
+Confirmations are generated from the actual command and spoken. No answer within 30 seconds counts as "no". Web and file content is labelled untrusted for the model.
 
-## Voice tips
+> [!WARNING]
+> This reduces risk but does not remove it. Prompt injection from web pages is a real threat. Use a limited Windows account or a VM for stronger isolation.
 
-- Say "stop" to cut the assistant off.
-- `BARGE_IN=1` lets you interrupt by talking. Use headphones, or the assistant will hear itself.
-- `WHISPER_MODEL=small.en` is more accurate but slower on your CPU.
-- Swap voices with `KOKORO_VOICE` (see the voices in the Kokoro release).
-- `TTS_BACKEND=piper` with `PIPER_MODEL=path\to\voice.onnx` uses Piper (`pip install piper-tts`). It starts a process per sentence, so it is slower to start than Kokoro here.
+## Project structure
+
+```
+waifu-jarvis/
+├── main.py              # entry point (voice and text modes)
+├── scripts/             # model download helper
+├── voiceagent/
+│   ├── agent.py         # streaming agent and tool-call loop
+│   ├── router.py        # model selection
+│   ├── tools.py         # shell, files, web, open
+│   ├── safety.py        # confirmation rules
+│   ├── confirm.py       # spoken and console confirmations
+│   ├── stt.py           # faster-whisper
+│   ├── audio_io.py      # microphone, VAD, playback
+│   └── tts/             # Kokoro and Piper backends
+└── workspace/           # default agent working folder (git-ignored)
+```
 
 ## Status
 
-Tested here (Linux sandbox, no audio): routing, text cleanup and sentence splitting, safety rules, tool functions, and the streaming and tool-call loop against a fake OmniRoute server.
+Early development. Tested so far, in a Linux sandbox without audio: routing, text cleanup and sentence splitting, safety rules, tool functions, and the streaming and tool-call loop against a fake OmniRoute server.
 
-Not tested: microphone capture, VAD tuning, Whisper, Kokoro and Piper output, playback and barge-in, PowerShell command execution, and a real OmniRoute. Expect to tune `VAD_AGGRESSIVENESS`, `END_SILENCE_MS` and the Whisper model size on your machine.
+Not yet tested: microphone capture, VAD tuning, Whisper, Kokoro and Piper output, playback and barge-in, PowerShell command execution, and a real OmniRoute. Expect to tune `VAD_AGGRESSIVENESS`, `END_SILENCE_MS`, and the Whisper model size for your machine.
 
-## Not built yet
+## Roadmap
 
-- Wake word (openWakeWord) so it only listens after a trigger phrase
-- Browser automation (Playwright) and desktop control (screenshots, mouse, keyboard)
-- Pocket TTS backend and a fine-tuned Piper voice
-- Persistent memory across sessions
+- [ ] Wake word (openWakeWord) so it listens only after a trigger phrase
+- [ ] Browser automation (Playwright)
+- [ ] Desktop control (screenshots, mouse, keyboard)
+- [ ] Pocket TTS backend and a fine-tuned Piper voice
+- [ ] Persistent memory across sessions
+- [ ] Waifu persona and voice customization
+
+## Contributing
+
+Issues and pull requests are welcome. Open an issue first for larger changes.
+
+## Acknowledgements
+
+[faster-whisper](https://github.com/SYSTRAN/faster-whisper) • [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) • [Piper](https://github.com/rhasspy/piper) • [OmniRoute](https://github.com/cheaper-inference/OmniRoute)
