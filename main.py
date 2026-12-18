@@ -11,7 +11,9 @@ import queue
 import threading
 
 from voiceagent.agent import Agent
-from voiceagent.config import load_config
+from dotenv import load_dotenv
+
+from voiceagent.config import ROOT, load_config
 from voiceagent.confirm import ConsoleConfirmer, VoiceConfirmer
 from voiceagent.text_utils import is_stop_command
 
@@ -100,11 +102,24 @@ def run_voice() -> None:
         print()
 
 
+def maybe_setup(force: bool) -> None:
+    from voiceagent.setup_wizard import needs_setup, run_setup
+
+    cfg = load_config()
+    if not (force or needs_setup(cfg.api_key)):
+        return
+    if not run_setup(cfg.base_url):
+        raise SystemExit("Setup incomplete. Run: python main.py --setup")
+    load_dotenv(ROOT / ".env", override=True)  # pick up the new key
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--text", action="store_true", help="type instead of using the microphone")
     parser.add_argument("--mute", action="store_true", help="with --text, don't load or use TTS")
+    parser.add_argument("--setup", action="store_true", help="connect free providers to OmniRoute")
     args = parser.parse_args()
+    maybe_setup(args.setup)
     if args.text:
         run_text(args)
     else:
